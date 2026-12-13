@@ -112,13 +112,15 @@ static bool has_text(const uint8_t *buf, size_t n, const char *text) {
     return false;
 }
 
+#define DYN_MAX (4096 * 16)
+
 static int romfs_nros_mount(VfsFile *rf, const uint8_t header[0x50]) {
     uint64_t h[10];
     memcpy(h, header, sizeof(h));
     if (!rf || h[0] != 0x50 || !h[8] || h[8] > (64u << 20)) return -1;
-    uint8_t *fm = malloc((size_t)h[8]), *strtab = NULL;
+    uint8_t *fm = malloc((size_t)h[8]), *strtab = NULL, *dyn = malloc(DYN_MAX);
     int verdict = -1, nros = 0;
-    if (!fm || !read_at(rf, (int64_t)h[7], fm, (size_t)h[8])) goto out;
+    if (!fm || !dyn || !read_at(rf, (int64_t)h[7], fm, (size_t)h[8])) goto out;
     verdict = 0;
     for (size_t pos = 0; pos + 0x20 <= h[8] && verdict == 0;) {
         uint64_t off, size;
@@ -132,7 +134,7 @@ static int romfs_nros_mount(VfsFile *rf, const uint8_t header[0x50]) {
         if (nl < 4 || strncasecmp(name + nl - 4, ".nro", 4) || size < 0x80) continue;
         nros++;
         uint64_t base = h[9] + off;
-        uint8_t hdr[0x80], mod0[8], dyn[0x400];
+        uint8_t hdr[0x80], mod0[8];
         int32_t rel;
         uint32_t m0;
         if (!read_at(rf, (int64_t)base, hdr, sizeof(hdr)) || memcmp(hdr + 0x10, "NRO0", 4)) continue;
@@ -140,9 +142,11 @@ static int romfs_nros_mount(VfsFile *rf, const uint8_t header[0x50]) {
         if (m0 + 8 > size || !read_at(rf, (int64_t)(base + m0), mod0, 8)) continue;
         memcpy(&rel, mod0 + 4, 4);
         int64_t d = (int64_t)m0 + rel;
-        if (d < 0 || (uint64_t)d + sizeof(dyn) > size || !read_at(rf, (int64_t)base + d, dyn, sizeof(dyn))) continue;
+        if (d < 0 || (uint64_t)d >= size) continue;
+        uint64_t dn = size - (uint64_t)d < DYN_MAX ? size - (uint64_t)d : DYN_MAX;
+        if (!read_at(rf, (int64_t)base + d, dyn, (size_t)dn)) continue;
         uint64_t str_at = 0, str_size = 0;
-        for (size_t i = 0; i + 16 <= sizeof(dyn); i += 16) {
+        for (size_t i = 0; i + 16 <= dn; i += 16) {
             uint64_t tag, val;
             memcpy(&tag, dyn + i, 8);
             memcpy(&val, dyn + i + 8, 8);
@@ -159,6 +163,7 @@ static int romfs_nros_mount(VfsFile *rf, const uint8_t header[0x50]) {
     }
     if (verdict == 0 && !nros) verdict = -2;
 out:
+    free(dyn);
     free(strtab);
     free(fm);
     return verdict;

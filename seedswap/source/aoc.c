@@ -62,7 +62,7 @@ static bool syms_open(const NsoImage *nso, Syms *s) {
     uint64_t dyn = (uint64_t)mod0 + (uint64_t)(int64_t)(int32_t)rd32(nso->image + mod0 + 4);
     uint64_t hash = 0;
     bool has_hash = false;
-    for (int i = 0; i < 128 && dyn + 16 * (uint64_t)(i + 1) <= s->size; i++) {
+    for (int i = 0; i < 4096 && dyn + 16 * (uint64_t)(i + 1) <= s->size; i++) {
         uint64_t tag = rd64(nso->image + dyn + 16 * i), val = rd64(nso->image + dyn + 16 * i + 8);
         if (!tag) break;
         switch (tag) {
@@ -323,6 +323,12 @@ static bool resolve_mount_scan(const NsoImage *main, const MountScan *ms, bool a
                     }
                 if (non_conorig == 1) picked = last;
             }
+        }
+        if (picked < 0) {
+            static const char *const PRIMARY[] = {"contents", "content", "romfs"};
+            for (size_t p = 0; p < sizeof(PRIMARY) / sizeof(*PRIMARY) && picked < 0; p++)
+                for (int i = 0; i < ms->distinct && picked < 0; i++)
+                    if (!strcasecmp(ms->names[i], PRIMARY[p])) picked = i;
         }
         if (picked < 0) {
             snprintf(err, errn, "The game mounts its RomFS under two names (%s, %s).", ms->names[0], ms->names[1]);
